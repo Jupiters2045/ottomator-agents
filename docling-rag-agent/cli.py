@@ -6,11 +6,17 @@ Enhanced CLI with colors, formatting, and improved user experience.
 """
 
 import asyncio
+from deep_translator import GoogleTranslator
 import asyncpg
+from deep_translator import GoogleTranslator
 import argparse
+from deep_translator import GoogleTranslator
 import logging
+from deep_translator import GoogleTranslator
 import os
+from deep_translator import GoogleTranslator
 import sys
+from deep_translator import GoogleTranslator
 from typing import List, Dict, Any
 from datetime import datetime
 

@@ -1,0 +1,7 @@
+[2025-11-10 11:06:56] Memulai pengecekan metadata
+ERROR:  column "chunk_count" does not exist
+LINE 1: SELECT COUNT(*) AS documents, COALESCE(SUM(chunk_count), 0) ...
+                                                   ^
+[ERROR] Query gagal
+[2025-11-10 11:11:28] Memulai pengecekan metadata
+[2025-11-10 11:11:28] OK - Dokumen: 4, Chunks: 49

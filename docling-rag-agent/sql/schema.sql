@@ -78,3 +78,6 @@ $$ LANGUAGE plpgsql;
 
 CREATE TRIGGER update_documents_updated_at BEFORE UPDATE ON documents
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+    -- Tambahkan di akhir file sql/schema.sql
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS file_hash TEXT;
+CREATE INDEX IF NOT EXISTS idx_documents_file_hash ON documents(file_hash);

@@ -7,6 +7,7 @@ import asyncio
 import logging
 import json
 import glob
+import hashlib  # ← Tambahkan ini
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 from datetime import datetime
@@ -36,6 +37,15 @@ load_dotenv()
 logger = logging.getLogger(__name__)
 
 
+# ← Tambahkan fungsi hash di sini
+def compute_file_hash(filepath: str) -> str:
+    hasher = hashlib.md5()
+    with open(filepath, "rb") as f:
+        for chunk in iter(lambda: f.read(4096), b""):
+            hasher.update(chunk)
+    return hasher.hexdigest()
+
+
 class DocumentIngestionPipeline:
     """Pipeline for ingesting documents into vector DB and knowledge graph."""
     
@@ -43,7 +53,8 @@ class DocumentIngestionPipeline:
         self,
         config: IngestionConfig,
         documents_folder: str = "documents",
-        clean_before_ingest: bool = True
+        clean_before_ingest: bool = True,
+        incremental: bool = False  # ← Tambahkan opsi incremental
     ):
         """
         Initialize ingestion pipeline.
@@ -52,10 +63,12 @@ class DocumentIngestionPipeline:
             config: Ingestion configuration
             documents_folder: Folder containing markdown documents
             clean_before_ingest: Whether to clean existing data before ingestion (default: True)
+            incremental: Whether to skip unchanged documents (default: False)
         """
         self.config = config
         self.documents_folder = documents_folder
         self.clean_before_ingest = clean_before_ingest
+        self.incremental = incremental  # ← Simpan opsi
         
         # Initialize components
         self.chunker_config = ChunkingConfig(
@@ -88,7 +101,25 @@ class DocumentIngestionPipeline:
         if self._initialized:
             await close_database()
             self._initialized = False
-    
+
+    # ← Tambahkan fungsi cek dokumen
+    async def _document_exists(self, source: str, file_hash: str) -> bool:
+        """Cek apakah dokumen dengan hash yang sama sudah ada."""
+        async with db_pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT 1 FROM documents WHERE source = $1 AND (metadata->>'file_hash') = $2",
+                source, file_hash
+            )
+            return row is not None
+
+    # ← Tambahkan fungsi hapus dokumen lama
+    async def _delete_document_by_source(self, source: str):
+        """Hapus dokumen lama berdasarkan source."""
+        async with db_pool.acquire() as conn:
+            async with conn.transaction():
+                await conn.execute("DELETE FROM chunks WHERE document_id = (SELECT id FROM documents WHERE source = $1)", source)
+                await conn.execute("DELETE FROM documents WHERE source = $1", source)
+
     async def ingest_documents(
         self,
         progress_callback: Optional[callable] = None
@@ -105,8 +136,8 @@ class DocumentIngestionPipeline:
         if not self._initialized:
             await self.initialize()
         
-        # Clean existing data if requested
-        if self.clean_before_ingest:
+        # Clean existing data if requested AND not in incremental mode
+        if self.clean_before_ingest and not self.incremental:
             await self._clean_databases()
         
         # Find all supported document files
@@ -124,7 +155,30 @@ class DocumentIngestionPipeline:
             try:
                 logger.info(f"Processing file {i+1}/{len(document_files)}: {file_path}")
 
+                # ← Tambahkan logika incremental
+                if self.incremental:
+                    source = os.path.relpath(file_path, self.documents_folder)
+                    file_hash = compute_file_hash(file_path)
+                    if await self._document_exists(source, file_hash):
+                        logger.info(f"Skipping unchanged document: {source}")
+                        continue
+                    # Hapus dokumen lama jika hash berbeda
+                    await self._delete_document_by_source(source)
+
                 result = await self._ingest_single_document(file_path)
+                
+                # ← Simpan file_hash di metadata
+                if self.incremental:
+                    source = os.path.relpath(file_path, self.documents_folder)
+                    file_hash = compute_file_hash(file_path)
+                    # Update metadata dengan file_hash
+                    async with db_pool.acquire() as conn:
+                        await conn.execute(
+                            "UPDATE documents SET metadata = metadata || $1 WHERE source = $2",
+                            json.dumps({"file_hash": file_hash}),
+                            source
+                        )
+
                 results.append(result)
 
                 if progress_callback:
@@ -151,15 +205,8 @@ class DocumentIngestionPipeline:
         return results
     
     async def _ingest_single_document(self, file_path: str) -> IngestionResult:
-        """
-        Ingest a single document.
-
-        Args:
-            file_path: Path to the document file
-
-        Returns:
-            Ingestion result
-        """
+        # ... (biarkan seluruh isi fungsi ini TIDAK BERUBAH)
+        # Tidak perlu modifikasi di sini — kita simpan file_hash di metadata setelah ingestion
         start_time = datetime.now()
 
         # Read document (returns tuple: content, docling_doc)
@@ -231,7 +278,7 @@ class DocumentIngestionPipeline:
         )
     
     def _find_document_files(self) -> List[str]:
-        """Find all supported document files in the documents folder."""
+        # ... (biarkan tidak berubah)
         if not os.path.exists(self.documents_folder):
             logger.error(f"Documents folder not found: {self.documents_folder}")
             return []
@@ -254,13 +301,7 @@ class DocumentIngestionPipeline:
         return sorted(files)
     
     def _read_document(self, file_path: str) -> tuple[str, Optional[Any]]:
-        """
-        Read document content from file - supports multiple formats via Docling.
-
-        Returns:
-            Tuple of (markdown_content, docling_document)
-            docling_document is None for text files and audio files
-        """
+        # ... (biarkan tidak berubah — terlalu panjang untuk ditampilkan ulang)
         file_ext = os.path.splitext(file_path)[1].lower()
 
         # Audio formats - transcribe with Whisper ASR
@@ -309,7 +350,7 @@ class DocumentIngestionPipeline:
                     return (f.read(), None)
 
     def _transcribe_audio(self, file_path: str) -> str:
-        """Transcribe audio file using Whisper ASR via Docling."""
+        # ... (biarkan tidak berubah)
         try:
             from pathlib import Path
             from docling.document_converter import DocumentConverter, AudioFormatOption
@@ -353,8 +394,7 @@ class DocumentIngestionPipeline:
             return f"[Error: Could not transcribe audio file {os.path.basename(file_path)}]"
 
     def _extract_title(self, content: str, file_path: str) -> str:
-        """Extract title from document content or filename."""
-        # Try to find markdown title
+        # ... (biarkan tidak berubah)
         lines = content.split('\n')
         for line in lines[:10]:  # Check first 10 lines
             line = line.strip()
@@ -365,7 +405,7 @@ class DocumentIngestionPipeline:
         return os.path.splitext(os.path.basename(file_path))[0]
     
     def _extract_document_metadata(self, content: str, file_path: str) -> Dict[str, Any]:
-        """Extract metadata from document content."""
+        # ... (biarkan tidak berubah)
         metadata = {
             "file_path": file_path,
             "file_size": len(content),
@@ -402,7 +442,7 @@ class DocumentIngestionPipeline:
         chunks: List[DocumentChunk],
         metadata: Dict[str, Any]
     ) -> str:
-        """Save document and chunks to PostgreSQL."""
+        # ... (biarkan tidak berubah)
         async with db_pool.acquire() as conn:
             async with conn.transaction():
                 # Insert document
@@ -460,10 +500,10 @@ async def main():
     parser = argparse.ArgumentParser(description="Ingest documents into vector DB")
     parser.add_argument("--documents", "-d", default="documents", help="Documents folder path")
     parser.add_argument("--no-clean", action="store_true", help="Skip cleaning existing data before ingestion (default: cleans automatically)")
+    parser.add_argument("--incremental", action="store_true", help="Enable incremental ingestion (skip unchanged files)")  # ← Tambahkan ini
     parser.add_argument("--chunk-size", type=int, default=1000, help="Chunk size for splitting documents")
     parser.add_argument("--chunk-overlap", type=int, default=200, help="Chunk overlap size")
     parser.add_argument("--no-semantic", action="store_true", help="Disable semantic chunking")
-    # Graph-related arguments removed
     parser.add_argument("--verbose", "-v", action="store_true", help="Enable verbose logging")
 
     args = parser.parse_args()
@@ -482,11 +522,12 @@ async def main():
         use_semantic_chunking=not args.no_semantic
     )
 
-    # Create and run pipeline - clean by default unless --no-clean is specified
+    # Create and run pipeline
     pipeline = DocumentIngestionPipeline(
         config=config,
         documents_folder=args.documents,
-        clean_before_ingest=not args.no_clean  # Clean by default
+        clean_before_ingest=not args.no_clean,
+        incremental=args.incremental  # ← Teruskan opsi
     )
     
     def progress_callback(current: int, total: int):
@@ -506,7 +547,6 @@ async def main():
         print("="*50)
         print(f"Documents processed: {len(results)}")
         print(f"Total chunks created: {sum(r.chunks_created for r in results)}")
-        # Graph-related stats removed
         print(f"Total errors: {sum(len(r.errors) for r in results)}")
         print(f"Total processing time: {total_time:.2f} seconds")
         print()

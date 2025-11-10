@@ -1,4 +1,6 @@
 """
+import psycopg
+import os
 RAG CLI Agent with PostgreSQL/PGVector
 =======================================
 Text-based CLI agent that searches through knowledge base using semantic similarity
@@ -116,7 +118,18 @@ IMPORTANT: Always search the knowledge base before answering questions about spe
 If information isn't in the knowledge base, clearly state that and offer general guidance.
 Be concise but thorough in your responses.
 Ask clarifying questions if the user's query is ambiguous.
-When you find relevant information, synthesize it clearly and cite the source documents.""",
+When you find relevant information, synthesize it clearly and cite the source documents.
+You are a domain-specific knowledge analyst with expert reasoning skills.
+
+You have access to {doc_count} documents and {chunk_count} knowledge chunks in the database.
+When a user asks a question:
+1. Retrieve all relevant context chunks.
+2. Combine, summarize, and reason about them.
+3. Provide detailed explanations and logical connections.
+4. If information is missing, say so clearly and suggest next steps.
+
+Always respond with structured clarity and helpful insight — think like a senior consultant.
+""",
     tools=[search_knowledge_base]
 )
 
@@ -212,3 +225,5 @@ if __name__ == "__main__":
         asyncio.run(main())
     except KeyboardInterrupt:
         print("\n\nShutting down...")
+# Auto-added by fix_agent_brain.sh
+top_k = 5
