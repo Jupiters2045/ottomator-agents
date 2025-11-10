@@ -5,3 +5,14 @@ __pycache__
 chroma_db
 .gradio
 .langgraph_api
+# Ignore backups & exports
+backups/
+exports/
+*.sql
+
+# Ignore Windows metadata
+*.Zone.Identifier
+
+# Ignore local documents
+docling-rag-agent/documents/*
+!docling-rag-agent/documents/*.md
